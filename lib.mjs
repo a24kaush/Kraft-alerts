@@ -108,10 +108,18 @@ function lines(machines,by,given,days){
   }
   return{rows,ok,tgt};
 }
-export function dailyText(machines,by,day0,given={}){
+export function dailyText(machines,by,day0){
   const d=new Date(day0+IST).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).replace(',','');
-  const {rows,ok,tgt}=lines(machines,by,given,1);
-  return 'Daily production report · '+d+'\nMade / Given / Preset (% of given · % of preset)\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more of preset':'');
+  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0));
+  const rows=[];let n=0,ok=0,tgt=0;
+  for(const m of ms){
+    const o=Math.round(by[m.id]||0),t=Number(m.dailyTarget)||0;
+    if(!t&&!o)continue;
+    n++;
+    if(t){tgt++;const p=Math.round(o/t*100);if(p>=70)ok++;rows.push(n+'. '+(m.name||m.id)+' - '+nf(o)+'/'+nf(t)+' ('+p+'%)')}
+    else rows.push(n+'. '+(m.name||m.id)+' - '+nf(o));
+  }
+  return 'Daily production report · '+d+'\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more':'');
 }
 
 export const workDays=(t0,t1,off=6)=>{let n=0;for(let t=t0;t<t1;t+=DAY)if(new Date(t+IST).getUTCDay()!==off)n++;return n};
