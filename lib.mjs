@@ -87,18 +87,31 @@ export function dayOutput(jobs,pauses,day0,now,t1){
   }
   return by;
 }
-export function dailyText(machines,by,day0){
-  const d=new Date(day0+IST).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).replace(',','');
+export function givenOutput(jobs,t0,t1){
+  const g={};
+  for(const j of jobs){
+    const st=ms_(j.started);if(!st||st<t0||st>=t1)continue;
+    const v=j.status==='interrupted'?(j.produced||0):(j.target||0);
+    g[j.machineId]=(g[j.machineId]||0)+v;
+  }
+  return g;
+}
+function lines(machines,by,given,days){
   const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0));
   const rows=[];let n=0,ok=0,tgt=0;
   for(const m of ms){
-    const o=Math.round(by[m.id]||0),t=Number(m.dailyTarget)||0;
-    if(!t&&!o)continue;
-    n++;
-    if(t){tgt++;const p=Math.round(o/t*100);if(p>=70)ok++;rows.push(n+'. '+(m.name||m.id)+' - '+nf(o)+'/'+nf(t)+' ('+p+'%)')}
-    else rows.push(n+'. '+(m.name||m.id)+' - '+nf(o));
+    const o=Math.round(by[m.id]||0),gv=Math.round(given[m.id]||0),t=(Number(m.dailyTarget)||0)*days;
+    if(!t&&!o&&!gv)continue;n++;
+    const pg=gv?Math.round(o/gv*100)+'%':'–',pp=t?Math.round(o/t*100)+'%':'–';
+    if(t){tgt++;if(o/t>=0.7)ok++}
+    rows.push(n+'. '+(m.name||m.id)+' - '+nf(o)+' / '+nf(gv)+' / '+(t?nf(t):'–')+' ('+pg+' · '+pp+')');
   }
-  return 'Daily production report · '+d+'\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more':'');
+  return{rows,ok,tgt};
+}
+export function dailyText(machines,by,day0,given={}){
+  const d=new Date(day0+IST).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).replace(',','');
+  const {rows,ok,tgt}=lines(machines,by,given,1);
+  return 'Daily production report · '+d+'\nMade / Given / Preset (% of given · % of preset)\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more of preset':'');
 }
 
 export const workDays=(t0,t1,off=6)=>{let n=0;for(let t=t0;t<t1;t+=DAY)if(new Date(t+IST).getUTCDay()!==off)n++;return n};
@@ -118,14 +131,7 @@ export function period(kind,now,day){
   const s=d0==null?istDayStart(now)-DAY:d0;
   return{t0:s,t1:s+DAY,key:new Date(s+IST).toISOString().slice(0,10),title:null};
 }
-export function periodText(machines,by,title,days){
-  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0));
-  const rows=[];let n=0,ok=0,tgt=0;
-  for(const m of ms){
-    const o=Math.round(by[m.id]||0),t=(Number(m.dailyTarget)||0)*days;
-    if(!t&&!o)continue;n++;
-    if(t){tgt++;const p=Math.round(o/t*100);if(p>=70)ok++;rows.push(n+'. '+(m.name||m.id)+' - '+nf(o)+'/'+nf(t)+' ('+p+'%)')}
-    else rows.push(n+'. '+(m.name||m.id)+' - '+nf(o));
-  }
-  return title+'\nTarget: '+days+' working days\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more':'');
+export function periodText(machines,by,title,days,given={}){
+  const {rows,ok,tgt}=lines(machines,by,given,days);
+  return title+'\nPreset target: '+days+' working days\nMade / Given / Preset (% of given · % of preset)\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more of preset':'');
 }
