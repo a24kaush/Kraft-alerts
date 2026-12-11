@@ -50,3 +50,40 @@ export function findResolved(state,openIds,pausesById,machines){
   }
   return send;
 }
+
+const IST=5.5*36e5,DAY=864e5;
+export const istDayStart=ms=>Math.floor((ms+IST)/DAY)*DAY-IST;
+const merge=a=>{a.sort((x,y)=>x[0]-y[0]);const o=[];for(const s of a){const l=o[o.length-1];if(l&&s[0]<=l[1])l[1]=Math.max(l[1],s[1]);else o.push([...s])}return o};
+export function activeSegs(j,pauses,now){
+  const s=ms_(j.started);if(!s)return[];
+  const fin=j.status==='done'||j.status==='interrupted';
+  const e=fin?(ms_(j.ended)||now):now;if(e<=s)return[];
+  const ps=merge(pauses.filter(p=>p.jobId===j.id).map(p=>[Math.max(s,ms_(p.start)),Math.min(e,ms_(p.end)||now)]).filter(x=>x[1]>x[0]));
+  const out=[];let cur=s;
+  for(const p of ps){if(p[0]>cur)out.push([cur,p[0]]);cur=Math.max(cur,p[1])}
+  if(cur<e)out.push([cur,e]);
+  return out;
+}
+export function dayOutput(jobs,pauses,day0,now){
+  const day1=day0+DAY,by={};
+  for(const j of jobs){
+    const segs=activeSegs(j,pauses,now),tot=segs.reduce((a,x)=>a+x[1]-x[0],0);
+    if(!tot||!j.produced)continue;
+    const inDay=segs.reduce((a,x)=>a+Math.max(0,Math.min(x[1],day1)-Math.max(x[0],day0)),0);
+    if(inDay>0)by[j.machineId]=(by[j.machineId]||0)+j.produced*inDay/tot;
+  }
+  return by;
+}
+export function dailyText(machines,by,day0){
+  const d=new Date(day0+IST).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).replace(',','');
+  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0));
+  const rows=[];let n=0,ok=0,tgt=0;
+  for(const m of ms){
+    const o=Math.round(by[m.id]||0),t=Number(m.dailyTarget)||0;
+    if(!t&&!o)continue;
+    n++;
+    if(t){tgt++;const p=Math.round(o/t*100);if(p>=70)ok++;rows.push(n+'. '+(m.name||m.id)+' - '+nf(o)+'/'+nf(t)+' ('+p+'%)')}
+    else rows.push(n+'. '+(m.name||m.id)+' - '+nf(o));
+  }
+  return 'Daily production report · '+d+'\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more':'');
+}
