@@ -1,5 +1,5 @@
 import admin from 'firebase-admin';
-import {cfg,inWindow,findStale,findPauses,findResolved,digestDue,buildMessage,REASONS,opSlotDue,matchPair,opMessages,istDate} from './lib.mjs';
+import {cfg,inWindow,findStale,findPauses,findResolved,digestDue,buildMessage,REASONS,matchPair,opStale,istDate,istDow} from './lib.mjs';
 const c=cfg(),now=Date.now(),dry=process.env.DRY_RUN==='1';
 admin.initializeApp({credential:admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});
 const db=admin.firestore();
@@ -39,15 +39,16 @@ if(text){
   else{const r=await tgApi('sendMessage',{chat_id:process.env.TELEGRAM_CHAT_ID,text});
     if(!r.ok){console.error('Telegram failed',r.status,await r.text());process.exit(1)}}
 }
-// operator updates every 90 minutes, to the people ticked on each machine
-{const slot=opSlotDue(now,T.opSlot);
-  if(slot){
-    const cs=await db.doc('manpower/'+istDate(now)).get(),crew=cs.exists?(cs.data().crew||{}):{};
-    const msgs=opMessages(jobs,machines,crew,roster,T.people||{},now,Number(process.env.OP_STALE_MIN)||60);
-    console.log('Operator update · people',Object.keys(msgs).length);
-    for(const [chat,tx] of Object.entries(msgs)){
-      if(dry){console.log('To',chat+':\n'+tx);continue}
-      const r=await tgApi('sendMessage',{chat_id:chat,text:tx});if(!r.ok)console.error('Operator send failed',chat,r.status)}
-    if(!dry)await TG.set({opSlot:slot},{merge:true});
-  }}
+// operator nudge: a running job with no update for 90 minutes goes to the people ticked on that machine, repeated every 90 minutes until it is updated. Never on Saturday.
+if(istDow(now)!==6){
+  const cs=await db.doc('manpower/'+istDate(now)).get(),cd=cs.exists?cs.data():{},crew=cd.crew||{},att=cd.att||{};
+  const prevS=T.opStale||{};
+  const {msgs,next}=opStale(jobs,machines,crew,roster,T.people||{},prevS,now,Number(process.env.OP_STALE_MIN)||90,Number(process.env.OP_REPEAT_MIN)||90,att);
+  console.log('Operator nudge · people',Object.keys(msgs).length);
+  for(const [chat,m] of Object.entries(msgs)){
+    if(dry){console.log('To',chat+':\n'+m.text);continue}
+    const r=await tgApi('sendMessage',{chat_id:chat,text:m.text});
+    if(!r.ok){console.error('Operator send failed',chat,r.status);for(const id of m.ids){if(prevS[id])next[id]=prevS[id];else delete next[id]}}}
+  if(!dry)await TG.set({opStale:next},{mergeFields:['opStale']});
+}
 if(!dry)await db.doc('config/staleAlerts').set({jobs:stale.next,breakdowns:pauses.next,digestAt:digest?now:(S.digestAt||0),updated:admin.firestore.FieldValue.serverTimestamp()});
