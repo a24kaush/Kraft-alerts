@@ -143,3 +143,45 @@ export function periodText(machines,by,title,days,given={}){
   const {rows,ok,tgt}=lines(machines,by,given,days);
   return title+'\nPreset target: '+days+' working days\nMade / Given / Preset (% of given · % of preset)\n\n'+rows.join('\n')+(tgt?'\n\n'+ok+' of '+tgt+' at 70% or more of preset':'');
 }
+
+/* ===== Operator updates (every 90 minutes) and Telegram pairing ===== */
+export const OP_SLOTS=[630,720,810,900,990,1080,1170,1260];
+export const istDow=now=>new Date(now+IST).getUTCDay();
+export const istDate=now=>new Date(now+IST).toISOString().slice(0,10);
+export function opSlotDue(now,last,off=6){
+  if(istDow(now)===off)return 0;
+  const d0=istDayStart(now),m=Math.floor((now-d0)/6e4);
+  let s=-1;for(const x of OP_SLOTS)if(x<=m)s=x;
+  if(s<0)return 0;
+  const at=d0+s*6e4;
+  return at>(last||0)&&now-at<60*6e4?at:0;
+}
+export function matchPair(text,roster){
+  const t=String(text||'').trim().replace(/^\/start(@\w+)?\s*/i,'').trim().toUpperCase();
+  if(!t)return '';
+  for(const [id,p] of Object.entries(roster||{}))if(p&&p.alert&&!p.left&&p.code&&String(p.code).toUpperCase()===t)return id;
+  return '';
+}
+export function opRecipients(machine,crew,roster,tg){
+  const ok=id=>{const p=(roster||{})[id];return p&&p.alert&&!p.left&&tg&&tg[id]&&tg[id].chatId};
+  const ids=((crew||{})[machine.id]||{}).ids||[];
+  let r=ids.filter(ok);
+  if(!r.length&&machine.operator){
+    const n=String(machine.operator).trim().toLowerCase();
+    r=Object.entries(roster||{}).filter(([id,p])=>p&&String(p.name||'').trim().toLowerCase()===n&&ok(id)).map(([id])=>id);
+  }
+  return r;
+}
+export function opMessages(jobs,machines,crew,roster,tg,now,staleMin=60){
+  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0)),by={};
+  for(const m of ms){
+    const js=jobs.filter(j=>j.status==='running'&&j.machineId===m.id);if(!js.length)continue;
+    const rc=opRecipients(m,crew,roster,tg);if(!rc.length)continue;
+    const lines=js.map(j=>{const lu=ms_(j.lastUpdate)||ms_(j.started),age=lu?now-lu:0;
+      return (m.name||m.id)+' · '+(j.item||'')+' · '+nf(j.produced)+(j.target?' of '+nf(j.target):'')+' '+(j.unit||'')+' · last update '+dur(age)+' ago'+(lu&&age>=staleMin*6e4?' · stale':'')});
+    for(const id of rc){const c=String(tg[id].chatId);(by[c]=by[c]||new Set());lines.forEach(l=>by[c].add(l))}
+  }
+  const out={};
+  for(const [c,s] of Object.entries(by))out[c]='Update · '+tm(now)+'\n'+[...s].join('\n');
+  return out;
+}
