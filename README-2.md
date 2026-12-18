@@ -43,10 +43,10 @@ Add repository variables or edit the workflow env: STALE_HOURS (2), REPEAT_HOURS
 - Given: the full job target, counted on the day the job started. A job stopped early counts only what it made.
 - Preset: machine daily target (× working days for weekly/monthly).
 
-## Operator updates (every 90 minutes) and pairing
+## Operator nudges and pairing
 - In the tracker: Manpower, People. Tick Alerts on a person. A code shows next to the name.
 - The person opens the bot on their phone and sends `/start CODE`. The next check (within 15 minutes) pairs them and replies "Paired · NAME". The tracker then shows Paired.
-- At 10:30, 12:00, 1:30, 3:00, 4:30, 6:00, 7:30 and 9:00 pm IST (Monday to Friday and Sunday, never Saturday) each paired person gets one message for the machines they are ticked on today, with each running job, quantity, time since last update and a "stale" mark after 60 minutes (OP_STALE_MIN).
-- If nobody ticked on a machine is paired, the machine's named operator is used if their name matches a paired person on the People list. Otherwise only the group digest covers it.
-- Paused and idle machines are not listed. Nothing is sent if there is nothing to report.
-- State is kept in config/telegram (chat ids, update offset, last slot sent). No change to Firestore rules or workflows.
+- A running job with no quantity update for 90 minutes (OP_STALE_MIN) is sent as one message to the people ticked on that machine today. It repeats every 90 minutes (OP_REPEAT_MIN) until the job is updated. Between 9:00 am and 10:00 pm IST, never on Saturday.
+- Who gets a machine's nudge: people ticked on that machine's crew today, plus paired people with Alerts whose area on the People list is that machine's area (Corrugation for the Corrugators, and so on) or who are set to that exact machine. People marked Absent or Leave today are skipped, and so is anyone ticked on a different machine's crew. If nobody qualifies, the machine's named operator is used if their name matches a paired person. Otherwise only the group digest covers it.
+- Paused and idle machines are never listed. Nothing is sent when nothing is stale.
+- State is kept in config/telegram (chat ids, update offset, which jobs were already nudged). No change to Firestore rules or workflows.
