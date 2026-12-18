@@ -1,5 +1,5 @@
 import {findStale,cfg,inWindow,dur,findPauses,findResolved,digestDue,buildMessage} from './lib.mjs';
-import {opSlotDue,matchPair,opRecipients,opMessages,istDate} from './lib.mjs';
+import {matchPair,opRecipients,opStale,istDate,istDow} from './lib.mjs';
 import assert from 'node:assert';
 const ts=ms=>({toMillis:()=>ms});
 const now=Date.UTC(2026,11,10,8,30);
@@ -74,35 +74,53 @@ const gg=givenOutput(Gj,D0,D0+24*H);
 assert.equal(gg.s,13000);assert.equal(gg.f,2000);
 console.log('given ok');
 
-// operator updates and pairing
-{const T0=Date.UTC(2026,11,18,5,0); // Fri 10:30 IST
- assert.equal(opSlotDue(T0+5*6e4,0),T0);
- assert.equal(opSlotDue(T0+5*6e4,T0),0);
- assert.equal(opSlotDue(T0+61*6e4,0),0);
- assert.equal(opSlotDue(Date.UTC(2026,11,18,6,32),T0),Date.UTC(2026,11,18,6,30));
- assert.equal(opSlotDue(Date.UTC(2026,11,18,3,30),0),0);          // 9:00 IST, before first slot
- assert.equal(opSlotDue(Date.UTC(2026,11,18,16,35),0),0);         // 10:05 pm, 65 min after the last slot
- assert.equal(opSlotDue(Date.UTC(2026,11,19,5,5),0),0);           // Saturday off
- assert(opSlotDue(Date.UTC(2026,11,20,5,5),0)>0);                  // Sunday works
- assert.equal(istDate(T0),'2026-12-18');
+// operator nudge and pairing
+{const T0=Date.UTC(2026,11,18,5,0);
+ assert.equal(istDate(T0),'2026-12-18');assert.equal(istDow(T0),5);assert.equal(istDow(Date.UTC(2026,11,19,5,0)),6);
  const roster={a:{name:'RAJU',alert:true,code:'R5XPC8'},b:{name:'SHIV',alert:true,code:'4BW8AP'},c:{name:'Rupesh',alert:true,code:'ZZ99AA'},d:{name:'ANIL',alert:false,code:'QQ22WW'},e:{name:'GONE',alert:true,code:'GGG111',left:'2026-12-01'}};
  assert.equal(matchPair('/start r5xpc8',roster),'a');assert.equal(matchPair(' 4bw8ap ',roster),'b');
  assert.equal(matchPair('/start QQ22WW',roster),'');assert.equal(matchPair('/start GGG111',roster),'');assert.equal(matchPair('hello',roster),'');assert.equal(matchPair('/start',roster),'');
  const tg={a:{chatId:111},c:{chatId:333},d:{chatId:444}};
- const mc=[{id:'m1',name:'Corr. 52B',order:1,operator:'Bharat'},{id:'m2',name:'Sheeter',order:2,operator:'Rupesh'},{id:'m3',name:'Die',order:3,operator:'Abdul'}];
+ const mc=[{id:'m1',name:'Corr. 52B',order:1,type:'Corrugator',operator:'Bharat'},{id:'m2',name:'Sheeter',order:2,type:'Sheeter',operator:'Rupesh'},{id:'m3',name:'Die',order:3,type:'Die',operator:'Abdul'},{id:'m4',name:'Corr. 52C',order:4,type:'Corrugator'}];
  const crew={m1:{ids:['a','b']}};
- assert.deepEqual(opRecipients(mc[0],crew,roster,tg),['a']);     // SHIV not paired
- assert.deepEqual(opRecipients(mc[1],crew,roster,tg),['c']);     // fallback to machine operator name
+ assert.deepEqual(opRecipients(mc[0],crew,roster,tg),['a']);
+ assert.deepEqual(opRecipients(mc[1],crew,roster,tg),['c']);
  assert.deepEqual(opRecipients(mc[2],crew,roster,tg),[]);
+ // area and machine tags
+ {const R={...roster,f:{name:'AREA GUY',alert:true,code:'F1',tag:'falli'},g:{name:'MACH GUY',alert:true,code:'G1',tag:'m1'},h:{name:'OTHER AREA',alert:true,code:'H1',tag:'die'},i:{name:'AWAY',alert:true,code:'I1',tag:'falli'},j:{name:'BUSY',alert:true,code:'J1',tag:'falli'},k:{name:'NOT PAIRED',alert:true,code:'K1',tag:'falli'}};
+  const TG={...tg,f:{chatId:6},g:{chatId:7},h:{chatId:8},i:{chatId:9},j:{chatId:10}};
+  const AT={i:{s:'V'}},CR={m1:{ids:['a']},m3:{ids:['j']}};
+  assert.deepEqual(opRecipients(mc[0],CR,R,TG,AT).sort(),['a','f','g']);
+  assert.deepEqual(opRecipients(mc[3],CR,R,TG,AT).sort(),['f']);
+  assert.deepEqual(opRecipients(mc[2],CR,R,TG,AT).sort(),['h','j']);
+ }
  const t=ms=>({toMillis:()=>ms}),N=T0+5*6e4;
- const jj=[{id:'1',status:'running',machineId:'m1',item:'MD 400ML ESL',produced:4000,target:12000,unit:'Falli',lastUpdate:t(N-25*6e4)},
-  {id:'2',status:'running',machineId:'m2',item:'MD 400ML ESL',produced:1900,target:12000,unit:'Paper',lastUpdate:t(N-90*6e4)},
-  {id:'3',status:'running',machineId:'m3',item:'SAFAL',produced:200,target:10000,unit:'Sheet',lastUpdate:t(N-200*6e4)},
-  {id:'4',status:'paused',machineId:'m1',item:'X',lastUpdate:t(N)}];
- const mm=opMessages(jj,mc,crew,roster,tg,N,60);
- assert.deepEqual(Object.keys(mm).sort(),['111','333']);
- assert(mm['111'].startsWith('Update · ')&&mm['111'].includes('Corr. 52B · MD 400ML ESL · 4,000 of 12,000 Falli · last update 25m ago')&&!mm['111'].includes('stale'));
- assert(mm['333'].includes('Sheeter')&&mm['333'].includes('1h 30m ago · stale'));
- assert(!mm['111'].includes('Die'));
- console.log(mm['111']);console.log(mm['333']);console.log('operator ok');
+ const J=(age,extra={})=>[{id:'1',status:'running',machineId:'m1',item:'MD 400ML ESL',produced:4000,target:12000,unit:'Falli',lastUpdate:t(N-age*6e4),...extra},
+  {id:'2',status:'running',machineId:'m2',item:'MD 400ML ESL',produced:1900,target:12000,unit:'Paper',lastUpdate:t(N-100*6e4)},
+  {id:'3',status:'running',machineId:'m3',item:'SAFAL',produced:200,target:10000,unit:'Sheet',lastUpdate:t(N-300*6e4)},
+  {id:'4',status:'paused',machineId:'m1',item:'X',lastUpdate:t(N-500*6e4)}];
+ // 25 min since update on m1: not stale, no message for it; m2 is 100 min -> message to Rupesh only
+ let r1=opStale(J(25),mc,crew,roster,tg,{},N);
+ assert.deepEqual(Object.keys(r1.msgs),['333']);
+ assert(r1.msgs['333'].text.startsWith('Stale · ')&&r1.msgs['333'].text.includes('Sheeter · MD 400ML ESL · 1,900 of 12,000 Paper · no update for 1h 40m'));
+ assert.deepEqual(Object.keys(r1.next),['2']);
+ // 80 min: still under 90
+ assert.deepEqual(Object.keys(opStale(J(80),mc,crew,roster,tg,{},N).msgs),['333']);
+ // 95 min on m1: both get one
+ let r2=opStale(J(95),mc,crew,roster,tg,{},N);
+ assert.deepEqual(Object.keys(r2.msgs).sort(),['111','333']);
+ assert(r2.msgs['111'].text.includes('Corr. 52B · MD 400ML ESL · 4,000 of 12,000 Falli · no update for 1h 35m'));
+ assert(!r2.msgs['111'].text.includes('Die')&&!r2.msgs['111'].text.includes('X'));
+ // next tick 15 min later: no repeat
+ let r3=opStale(J(0,{lastUpdate:t(N-95*6e4)}),mc,crew,roster,tg,r2.next,N+15*6e4);
+ assert.deepEqual(Object.keys(r3.msgs),[]);assert.equal(r3.next['1'].sent,r2.next['1'].sent);
+ // 90 minutes after the first message: repeats
+ let r4=opStale(J(0,{lastUpdate:t(N-95*6e4)}),mc,crew,roster,tg,r2.next,N+90*6e4);
+ assert.deepEqual(Object.keys(r4.msgs).sort(),['111','333']);
+ // job updated (lastUpdate changed) then goes stale again: sent again, and state drops it in between
+ let r5=opStale(J(10),mc,crew,roster,tg,r2.next,N+20*6e4);
+ assert.equal(r5.next['1'],undefined);
+ let r6=opStale(J(95,{lastUpdate:t(N+30*6e4-95*6e4)}),mc,crew,roster,tg,r2.next,N+30*6e4);
+ assert(r6.msgs['111']);
+ console.log(r2.msgs['111'].text);console.log(r2.msgs['333'].text);console.log('operator ok');
 }
