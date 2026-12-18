@@ -145,43 +145,48 @@ export function periodText(machines,by,title,days,given={}){
 }
 
 /* ===== Operator updates (every 90 minutes) and Telegram pairing ===== */
-export const OP_SLOTS=[630,720,810,900,990,1080,1170,1260];
 export const istDow=now=>new Date(now+IST).getUTCDay();
 export const istDate=now=>new Date(now+IST).toISOString().slice(0,10);
-export function opSlotDue(now,last,off=6){
-  if(istDow(now)===off)return 0;
-  const d0=istDayStart(now),m=Math.floor((now-d0)/6e4);
-  let s=-1;for(const x of OP_SLOTS)if(x<=m)s=x;
-  if(s<0)return 0;
-  const at=d0+s*6e4;
-  return at>(last||0)&&now-at<60*6e4?at:0;
-}
 export function matchPair(text,roster){
   const t=String(text||'').trim().replace(/^\/start(@\w+)?\s*/i,'').trim().toUpperCase();
   if(!t)return '';
   for(const [id,p] of Object.entries(roster||{}))if(p&&p.alert&&!p.left&&p.code&&String(p.code).toUpperCase()===t)return id;
   return '';
 }
-export function opRecipients(machine,crew,roster,tg){
-  const ok=id=>{const p=(roster||{})[id];return p&&p.alert&&!p.left&&tg&&tg[id]&&tg[id].chatId};
-  const ids=((crew||{})[machine.id]||{}).ids||[];
-  let r=ids.filter(ok);
-  if(!r.length&&machine.operator){
+const TYPE_GRP={Sheeter:'paper',Flexo:'paper',Corrugator:'falli',Pasting:'paste',Die:'die',Stitching:'final','Folder gluer':'final'};
+export const mGroup=m=>TYPE_GRP[m&&m.type]||'';
+export function opRecipients(machine,crew,roster,tg,att={}){
+  const away=id=>{const a=(att||{})[id];return !!a&&(a.s==='A'||a.s==='V')};
+  const ok=id=>{const p=(roster||{})[id];return p&&p.alert&&!p.left&&tg&&tg[id]&&tg[id].chatId&&!away(id)};
+  const here=((crew||{})[machine.id]||{}).ids||[];
+  const elsewhere=new Set(Object.entries(crew||{}).filter(([k])=>k!==machine.id).flatMap(([,v])=>(v&&v.ids)||[]));
+  const grp=mGroup(machine),set=new Set(here.filter(ok));
+  for(const [id,p] of Object.entries(roster||{})){
+    if(!p||elsewhere.has(id)||!ok(id))continue;
+    if(p.tag===machine.id||(grp&&p.tag===grp))set.add(id);
+  }
+  if(!set.size&&machine.operator){
     const n=String(machine.operator).trim().toLowerCase();
-    r=Object.entries(roster||{}).filter(([id,p])=>p&&String(p.name||'').trim().toLowerCase()===n&&ok(id)).map(([id])=>id);
+    Object.entries(roster||{}).filter(([id,p])=>p&&String(p.name||'').trim().toLowerCase()===n&&ok(id)).forEach(([id])=>set.add(id));
   }
-  return r;
+  return [...set];
 }
-export function opMessages(jobs,machines,crew,roster,tg,now,staleMin=60){
-  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0)),by={};
+export function opStale(jobs,machines,crew,roster,tg,state,now,staleMin=90,repeatMin=90,att={}){
+  const ms=[...machines].sort((a,b)=>(a.order||0)-(b.order||0)),by={},next={};
   for(const m of ms){
-    const js=jobs.filter(j=>j.status==='running'&&j.machineId===m.id);if(!js.length)continue;
-    const rc=opRecipients(m,crew,roster,tg);if(!rc.length)continue;
-    const lines=js.map(j=>{const lu=ms_(j.lastUpdate)||ms_(j.started),age=lu?now-lu:0;
-      return (m.name||m.id)+' · '+(j.item||'')+' · '+nf(j.produced)+(j.target?' of '+nf(j.target):'')+' '+(j.unit||'')+' · last update '+dur(age)+' ago'+(lu&&age>=staleMin*6e4?' · stale':'')});
-    for(const id of rc){const c=String(tg[id].chatId);(by[c]=by[c]||new Set());lines.forEach(l=>by[c].add(l))}
+    const rc=opRecipients(m,crew,roster,tg,att);if(!rc.length)continue;
+    for(const j of jobs.filter(x=>x.status==='running'&&x.machineId===m.id)){
+      const lu=ms_(j.lastUpdate)||ms_(j.started);if(!lu)continue;
+      const age=now-lu;if(age<staleMin*6e4)continue;
+      const prev=state&&state[j.id],same=prev&&prev.lu===lu;
+      const due=!same||now-prev.sent>=(repeatMin-5)*6e4;
+      next[j.id]={lu,sent:due?now:prev.sent};
+      if(!due)continue;
+      const line=(m.name||m.id)+' · '+(j.item||'')+' · '+nf(j.produced)+(j.target?' of '+nf(j.target):'')+' '+(j.unit||'')+' · no update for '+dur(age);
+      for(const id of rc){const c=String(tg[id].chatId);(by[c]=by[c]||{lines:new Set(),ids:new Set()});by[c].lines.add(line);by[c].ids.add(j.id)}
+    }
   }
-  const out={};
-  for(const [c,s] of Object.entries(by))out[c]='Update · '+tm(now)+'\n'+[...s].join('\n');
-  return out;
+  const msgs={};
+  for(const [c,v] of Object.entries(by))msgs[c]={text:'Stale · '+tm(now)+'\n'+[...v.lines].join('\n'),ids:[...v.ids]};
+  return{msgs,next};
 }
